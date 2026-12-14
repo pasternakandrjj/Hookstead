@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>hookstead-chaos</AssemblyName>
+    <RootNamespace>Hookstead.Chaos</RootNamespace>
+    <Description>Replays realistic Stripe payment events against a webhook endpoint with duplicates, shuffled order and concurrency, then checks the final order states.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Hookstead.Api\Hookstead.Api.csproj" />
+  </ItemGroup>
+</Project>

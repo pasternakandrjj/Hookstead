@@ -1,0 +1,30 @@
+# Local stack: PostgreSQL + Hookstead API on http://localhost:5080
+# Put these in a .env file next to this one (.env is git-ignored):
+#   POSTGRES_PASSWORD=<choose one>
+#   STRIPE_WEBHOOK_SECRET=<whsec_... from `stripe listen`, or any 16+ character string for the chaos tool>
+#   ADMIN_API_KEY=<choose one>
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookstead
+      POSTGRES_DB: hookstead
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hookstead"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Hookstead: Host=db;Database=hookstead;Username=hookstead;Password=${POSTGRES_PASSWORD}
+      Hookstead__StripeWebhookSecrets__0: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET in .env}
+      Hookstead__AdminApiKey: ${ADMIN_API_KEY:-}
+    ports:
+      - "5080:8080"
