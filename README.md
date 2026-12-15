@@ -18,18 +18,24 @@ once or in order. Hookstead is a small, readable reference for the patterns that
 | Lost notifications ("paid in DB, email never sent") | **Transactional outbox**: the order change and the notification commit together; a dispatcher sends signed webhooks with retries |
 | Events that can never apply (amount mismatch, double charge) | **Dead-letter** status with the reason, an admin endpoint to list and replay them |
 
+**Measured** on a 4-vCPU VM ([details](docs/BENCHMARKS.md)): about **2,000 webhooks answered per second**, p99 under
+40 ms, and **2000/2000 orders correct** after 4,000+ shuffled deliveries with ~30% duplicates.
+Why each piece is built this way, and the alternatives: [docs/DECISIONS.md](docs/DECISIONS.md).
+
 ## How it fits together
 
-```text
-Stripe ──POST /webhooks/stripe──► verify signature ──► inbox_events (unique id) ──► 200 OK
-                                                              │
-                         InboxProcessor (any number of instances, SKIP LOCKED)
-                                                              │  one transaction:
-                                                              ├─ lock order, apply state machine
-                                                              ├─ mark event Processed / Ignored / retry / DeadLettered
-                                                              └─ insert outbox_messages
-                                                                        │
-                                   OutboxDispatcher ──signed POST, retries──► your service (Notifications:Url)
+```mermaid
+flowchart LR
+    Stripe([Stripe]) -- "POST /webhooks/stripe" --> Verify{"verify<br/>signature"}
+    Verify -- bad --> R400["400"]
+    Verify -- ok --> Inbox[("inbox_events<br/>unique event id")]
+    Inbox --> Ack["200 OK"]
+    Inbox -- "FOR UPDATE SKIP LOCKED" --> Proc["InboxProcessor<br/>(any number of instances)"]
+    Proc -- "one transaction" --> Orders[("orders<br/>row lock + xmin")]
+    Proc -- "same transaction" --> Outbox[("outbox_messages")]
+    Proc -. "too early: retry with backoff<br/>never applies: dead-letter" .-> Inbox
+    Outbox --> Disp["OutboxDispatcher"]
+    Disp -- "signed POST, retries,<br/>Webhook-Id" --> Svc([your service])
 ```
 
 Order states: `Pending → Paid → PartiallyRefunded → Refunded`, and `Pending → PaymentFailed → Paid` when the customer
@@ -66,6 +72,14 @@ curl localhost:5080/orders/<order id>
 ```bash
 export HOOKSTEAD_STRIPE_SECRET=<same secret as the API>
 dotnet run --project src/Hookstead.Chaos -- --url http://localhost:5080 --orders 300 --duplicates 0.3 --concurrency 16
+```
+
+It prints the delivery rate, p50/p95/p99 answer time and the final check:
+
+```text
+Webhook answers: 1913/s, p50 7.2 ms, p95 16.8 ms, p99 27.5 ms
+Orders correct: 2000/2000 (settled in 16.5s)
+PASS
 ```
 
 It creates orders, builds the events a real payment flow produces (failed attempts, success, partial and full refunds),
@@ -112,6 +126,15 @@ backoff. Integration tests start PostgreSQL 17 with Testcontainers (Docker neede
 `WebApplicationFactory`: bad signatures, ten parallel copies of one event, a refund that arrives before its payment,
 dead-letter and replay, notification retries, and a chaos run with **two API instances on one database**, 40% duplicate
 deliveries and shuffled order, which must end with every order correct and exactly one `order.paid` notification each.
+
+## Benchmarks
+
+```bash
+dotnet run -c Release --project benchmarks/Hookstead.Benchmarks -- --filter '*'
+```
+
+Signature check, JSON parse and state machine together cost about 8.5 µs of CPU per webhook. See
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Not in scope
 

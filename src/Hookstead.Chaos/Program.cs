@@ -38,6 +38,7 @@ internal static class ChaosCli
         var report = await new ChaosRun(http, secret).RunAsync(options, Console.WriteLine);
 
         Console.WriteLine();
+        Console.WriteLine($"Webhook answers: {report.DeliveriesPerSecond:F0}/s, p50 {report.AckPercentile(50):F1} ms, p95 {report.AckPercentile(95):F1} ms, p99 {report.AckPercentile(99):F1} ms");
         Console.WriteLine($"Orders correct: {report.Correct}/{report.Orders} (settled in {report.SettleTime.TotalSeconds:F1}s)");
         foreach (var m in report.Mismatches.Take(20)) Console.WriteLine("  " + m);
         Console.WriteLine(report.Passed ? "PASS" : "FAIL");

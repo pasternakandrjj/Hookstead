@@ -12,9 +12,21 @@ public sealed record ChaosOptions(int Orders = 100, double Duplicates = 0.3, boo
 /// <summary>What an order should look like once every event is applied, whatever the delivery order.</summary>
 public sealed record ExpectedOrder(Guid Id, string Status, long RefundedMinor, string? PaymentIntentId);
 
-public sealed record ChaosReport(int Orders, int UniqueEvents, int Deliveries, int Duplicates, int Accepted, int Rejected, int Correct, IReadOnlyList<string> Mismatches, TimeSpan SendTime, TimeSpan SettleTime)
+public sealed record ChaosReport(int Orders, int UniqueEvents, int Deliveries, int Duplicates, int Accepted, int Rejected, int Correct, IReadOnlyList<string> Mismatches, TimeSpan SendTime, TimeSpan SettleTime, double[] AckMilliseconds)
 {
     public bool Passed => Rejected == 0 && Correct == Orders;
+
+    /// <summary>Webhook deliveries answered per second while sending.</summary>
+    public double DeliveriesPerSecond => Deliveries / Math.Max(SendTime.TotalSeconds, 1e-9);
+
+    /// <summary>Time from sending a delivery to its HTTP answer, at the given percentile (0-100).</summary>
+    public double AckPercentile(double percentile)
+    {
+        if (AckMilliseconds.Length == 0) return 0;
+        var sorted = AckMilliseconds.Order().ToArray();
+        var rank = (int)Math.Ceiling(percentile / 100 * sorted.Length) - 1;
+        return sorted[Math.Clamp(rank, 0, sorted.Length - 1)];
+    }
 }
 
 /// <summary>
@@ -107,15 +119,19 @@ public sealed class ChaosRun(HttpClient http, string secret)
         var send = Stopwatch.StartNew();
         var accepted = 0;
         var rejected = 0;
-        await Parallel.ForEachAsync(deliveries, new ParallelOptions { MaxDegreeOfParallelism = o.Concurrency, CancellationToken = ct }, async (body, token) =>
+        var ackMs = new double[deliveries.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, deliveries.Count), new ParallelOptions { MaxDegreeOfParallelism = o.Concurrency, CancellationToken = ct }, async (i, token) =>
         {
+            var body = deliveries[i];
+            var started = Stopwatch.GetTimestamp();
             using var request = new HttpRequestMessage(HttpMethod.Post, "/webhooks/stripe") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             request.Headers.Add("Stripe-Signature", WebhookSignature.CreateHeader(secret, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), body));
             using var response = await http.SendAsync(request, token);
+            ackMs[i] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             if (response.IsSuccessStatusCode) Interlocked.Increment(ref accepted); else Interlocked.Increment(ref rejected);
         });
         send.Stop();
-        progress?.Invoke($"Delivered in {send.Elapsed.TotalSeconds:F1}s: {accepted} accepted, {rejected} rejected");
+        progress?.Invoke($"Delivered in {send.Elapsed.TotalSeconds:F1}s ({deliveries.Count / send.Elapsed.TotalSeconds:F0}/s): {accepted} accepted, {rejected} rejected");
 
         var settle = Stopwatch.StartNew();
         var timeout = o.SettleTimeout ?? TimeSpan.FromSeconds(60);
@@ -138,6 +154,6 @@ public sealed class ChaosRun(HttpClient http, string secret)
         settle.Stop();
 
         return new ChaosReport(o.Orders, events.Count, deliveries.Count, deliveries.Count - events.Count, accepted, rejected,
-            o.Orders - mismatches.Count, mismatches, send.Elapsed, settle.Elapsed);
+            o.Orders - mismatches.Count, mismatches, send.Elapsed, settle.Elapsed, ackMs);
     }
 }

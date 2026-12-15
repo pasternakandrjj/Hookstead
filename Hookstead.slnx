@@ -3,6 +3,9 @@
     <Project Path="src/Hookstead.Api/Hookstead.Api.csproj" />
     <Project Path="src/Hookstead.Chaos/Hookstead.Chaos.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/Hookstead.Benchmarks/Hookstead.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Hookstead.Tests/Hookstead.Tests.csproj" />
   </Folder>
